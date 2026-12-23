@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { createApp as createBff } from '../../bff/src/app.js';
+import { createBff } from '../../../tests/support/apps.js';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { PGlite } from '@electric-sql/pglite';
@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createPrismaClient } from '../src/prisma.js';
 import { PrismaStore } from '../src/store.js';
-import { createApp } from '../src/app.js';
+import { createApp } from '../../../tests/support/apps.js';
 import { questions } from '../src/questions.js';
 
 const execute = promisify(execFile);
@@ -66,14 +66,14 @@ describe('Prisma with embedded PostgreSQL', () => {
 
   it('persists complete attempt history and summarizes only the latest answer', async () => {
     const store = new PrismaStore(prisma);
-    const app = createApp(store);
+    const app = createApp(store, '', { prisma });
     const userId = randomUUID();
     const wrong = first.options.find(option => option.id !== first.correctOptionId)!;
     const response = await request(app).get('/api/questions').expect(200);
     expect(response.body[0]).not.toHaveProperty('explanation');
     expect(response.body[0].options[0]).not.toHaveProperty('isCorrect');
     for (const optionId of [wrong.id, first.correctOptionId]) {
-      await request(app).post('/api/answers').set('x-session-id', userId)
+      await request(app).post('/api/answers').set('Authorization', 'Bearer ' + userId)
         .send({ questionId: first.id, optionId, timeTaken: 17 }).expect(200);
     }
     expect(await prisma.userQuestionAttempt.count({ where: { userId } })).toBe(2);
@@ -108,7 +108,7 @@ describe('Prisma with embedded PostgreSQL', () => {
     const admin = { 'x-api-key': 'service-key', 'x-admin-key': 'admin-key' };
     const reader = { 'x-api-key': 'service-key' };
     await request(app).get('/api/subjects').expect(401);
-    await request(app).post('/api/subjects').set(reader).send({ name: 'Unauthorized' }).expect(403);
+    await request(app).post('/api/subjects').set(reader).send({ name: 'Unauthorized' }).expect(401);
     await request(app).post('/api/subjects').set(admin).send({ name: '   ' }).expect(400);
     await request(app).post('/api/subjects').set(admin).send({ name: 'Extra', userId: randomUUID() }).expect(400);
     const subject = (await request(app).post('/api/subjects').set(admin).send({ name: 'New subject' }).expect(201)).body;
@@ -170,9 +170,9 @@ describe('Prisma with embedded PostgreSQL', () => {
   it('grades on the server, scopes attempts/statistics, and protects recorded history', async () => {
     const app = createApp(new PrismaStore(prisma), '', { prisma, adminKey: 'admin-key' });
     const userId = randomUUID();
-    const headers = { 'x-session-id': userId };
+    const headers = { Authorization: 'Bearer ' + userId };
     const wrong = first.options.find(option => option.id !== first.correctOptionId)!;
-    await request(app).get('/api/attempts').expect(400);
+    await request(app).get('/api/attempts').expect(401);
     await request(app).post('/api/answers').set(headers).send({ questionId: first.id, optionId: wrong.id, isCorrect: true }).expect(400);
     await request(app).post('/api/answers').set(headers).send({ questionId: first.id, optionId: second.correctOptionId }).expect(400);
     expect(await prisma.userQuestionAttempt.count({ where: { userId } })).toBe(0);
@@ -182,18 +182,18 @@ describe('Prisma with embedded PostgreSQL', () => {
     expect(correct.correct).toBe(true);
     const review = await request(app).get(`/api/attempts/${correct.attemptId}/explanation`).set(headers).expect(200);
     expect(review.body.explanation).toBe(first.explanation);
-    await request(app).get(`/api/attempts/${correct.attemptId}/explanation`).set('x-session-id', randomUUID()).expect(404);
+    await request(app).get(`/api/attempts/${correct.attemptId}/explanation`).set('Authorization', 'Bearer ' + randomUUID()).expect(404);
     const attempts = (await request(app).get(`/api/attempts?questionId=${first.id}`).set(headers).expect(200)).body;
     expect(attempts.pagination.total).toBe(2);
     expect(attempts.data.map((attempt: { isCorrect: boolean }) => attempt.isCorrect).sort()).toEqual([false, true]);
     await request(app).get(`/api/attempts/${correct.attemptId}`).set(headers).expect(200);
-    await request(app).get(`/api/attempts/${correct.attemptId}`).set('x-session-id', randomUUID()).expect(404);
+    await request(app).get(`/api/attempts/${correct.attemptId}`).set('Authorization', 'Bearer ' + randomUUID()).expect(404);
     await request(app).get(`/api/attempts?userId=${randomUUID()}`).set(headers).expect(400);
     const stats = (await request(app).get('/api/statistics').set(headers).expect(200)).body;
     expect(stats).toMatchObject({ totalAttempts: 2, correctAttempts: 1, questionsAnswered: 1, accuracy: 50, averageTimeTaken: 15 });
     expect(stats.bySubject[0]).toMatchObject({ id: first.subjectId, totalAttempts: 2, accuracy: 50 });
     expect(stats.byTopic[0]).toMatchObject({ id: first.topicId, totalAttempts: 2 });
-    const empty = (await request(app).get('/api/statistics').set('x-session-id', randomUUID()).expect(200)).body;
+    const empty = (await request(app).get('/api/statistics').set('Authorization', 'Bearer ' + randomUUID()).expect(200)).body;
     expect(empty).toMatchObject({ totalAttempts: 0, accuracy: 0, averageTimeTaken: 0, bySubject: [], byTopic: [] });
     expect((await request(app).get('/api/statistics?from=2999-01-01T00:00:00Z').set(headers).expect(200)).body.totalAttempts).toBe(0);
     await request(app).get('/api/statistics?from=2026-10-08T00:00:00Z&to=2026-01-01T00:00:00Z').set(headers).expect(400);
@@ -204,7 +204,7 @@ describe('Prisma with embedded PostgreSQL', () => {
 
   it('handles bookmarks idempotently, hides keys, and enforces session ownership', async () => {
     const app = createApp(new PrismaStore(prisma), '', { prisma, adminKey: 'admin-key' });
-    const headers = { 'x-session-id': randomUUID() };
+    const headers = { Authorization: 'Bearer ' + randomUUID() };
     await request(app).post('/api/bookmarks').set(headers).send({ questionId: randomUUID() }).expect(404);
     const bookmark = (await request(app).post('/api/bookmarks').set(headers).send({ questionId: second.id }).expect(201)).body;
     const duplicate = (await request(app).post('/api/bookmarks').set(headers).send({ questionId: second.id }).expect(200)).body;
@@ -212,8 +212,8 @@ describe('Prisma with embedded PostgreSQL', () => {
     const list = (await request(app).get('/api/bookmarks').set(headers).expect(200)).body;
     expect(list.data).toHaveLength(1);
     expect(JSON.stringify(list)).not.toContain('isCorrect'); expect(JSON.stringify(list)).not.toContain('explanation');
-    expect((await request(app).get('/api/bookmarks').set('x-session-id', randomUUID()).expect(200)).body.data).toEqual([]);
-    await request(app).delete(`/api/bookmarks/${bookmark.id}`).set('x-session-id', randomUUID()).expect(404);
+    expect((await request(app).get('/api/bookmarks').set('Authorization', 'Bearer ' + randomUUID()).expect(200)).body.data).toEqual([]);
+    await request(app).delete(`/api/bookmarks/${bookmark.id}`).set('Authorization', 'Bearer ' + randomUUID()).expect(404);
     await request(app).delete(`/api/bookmarks/${bookmark.id}`).set(headers).expect(204);
     await request(app).delete(`/api/bookmarks/${bookmark.id}`).set(headers).expect(404);
   });
@@ -227,7 +227,7 @@ describe('Prisma with embedded PostgreSQL', () => {
       const { port } = apiServer.address() as AddressInfo;
       const bff = createBff({ apiBaseUrl: `http://127.0.0.1:${port}`, apiKey: 'service-key', webOrigin: 'http://localhost:5173' });
       const session = randomUUID();
-      const headers = { 'x-session-id': session };
+      const headers = { Authorization: 'Bearer ' + session };
       const subjects = await request(bff).get('/bff/subjects').expect(200);
       expect(subjects.body.data).toHaveLength(3);
       const content = await request(bff).get('/bff/questions').expect(200);

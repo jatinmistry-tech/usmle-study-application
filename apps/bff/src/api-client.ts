@@ -39,7 +39,7 @@ async function readJson(response: Response, signal: AbortSignal): Promise<unknow
 export function createApiClient({ baseUrl, apiKey, timeoutMs = 8000, fetcher = fetch }: Options) {
   const origin = normalizeBaseUrl(baseUrl);
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30000) throw new Error('API_TIMEOUT_MS must be between 1 and 30000');
-  return async (path: string, options: { method?: 'GET' | 'POST' | 'DELETE'; session?: string; body?: unknown; query?: Record<string, string | number | undefined>; signal?: AbortSignal } = {}): Promise<ApiResponse> => {
+  return async (path: string, options: { method?: 'GET' | 'POST' | 'DELETE'; token?: string; body?: unknown; query?: Record<string, string | number | undefined>; signal?: AbortSignal } = {}): Promise<ApiResponse> => {
     // Callers use fixed allowlisted paths and validated UUIDs; never accept arbitrary upstream URLs.
     if ((path !== '/ready' && !path.startsWith('/api/')) || path.includes('..') || path.includes('?') || path.includes('#')) throw invalidUpstream();
     const url = new URL(path, origin);
@@ -58,13 +58,13 @@ export function createApiClient({ baseUrl, apiKey, timeoutMs = 8000, fetcher = f
       return await Promise.race([aborted, (async () => {
         const response = await fetcher(url.toString(), {
           method: options.method ?? 'GET', redirect: 'error', signal,
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'x-api-key': apiKey, 'x-session-id': options.session ?? '' },
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'x-api-key': apiKey, ...(options.token ? { Authorization: options.token } : {}) },
           ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
         });
         if (!response.ok) {
           // Never relay upstream driver messages, secrets, or service-auth errors.
           await response.body?.cancel();
-          const messages: Record<number, string> = { 400: 'Invalid request', 404: 'Resource not found', 409: 'Resource conflict', 413: 'Request body too large', 422: 'Invalid request', 429: 'Too many requests' };
+          const messages: Record<number, string> = { 401: 'Authentication required', 403: 'Access denied', 400: 'Invalid request', 404: 'Resource not found', 409: 'Resource conflict', 413: 'Request body too large', 422: 'Invalid request', 429: 'Too many requests' };
           if (messages[response.status]) throw new GatewayError(response.status, messages[response.status]!, 'UPSTREAM_REQUEST_ERROR');
           throw invalidUpstream();
         }

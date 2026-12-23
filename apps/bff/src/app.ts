@@ -1,15 +1,16 @@
+import { tokenVerifier, type AuthConfig, type VerifyToken } from '@usmle/shared/auth';
 import express, { type ErrorRequestHandler, type Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { z } from 'zod';
 import { createApiClient, GatewayError, hideAnswers, type ApiResponse } from './api-client.js';
-import { idParams, optionParams, questionParams, sessionId, emptyQuery, pageQuery, topicQuery, questionQuery, attemptQuery, answerInput, bookmarkInput, pageResponse, progressResponse, performanceResponse } from './validation.js';
-interface BffOptions { apiBaseUrl?: string; apiUrl?: string; apiKey?: string; webOrigin: string; timeoutMs?: number; fetcher?: typeof fetch }
+import { idParams, optionParams, questionParams, emptyQuery, pageQuery, topicQuery, questionQuery, attemptQuery, answerInput, bookmarkInput, pageResponse, progressResponse, performanceResponse } from './validation.js';
+interface BffOptions { apiBaseUrl?: string; apiUrl?: string; apiKey?: string; webOrigin: string; timeoutMs?: number; fetcher?: typeof fetch; auth?: AuthConfig; verifyToken?: VerifyToken }
 function send(res: Response, response: ApiResponse, content = false) {
   if (response.status === 204) { res.status(204).end(); return; }
   res.set(response.headers).status(response.status).json(content ? hideAnswers(response.body) : response.body);
 }
-export function createApp({ apiBaseUrl, apiUrl, apiKey = '', webOrigin, timeoutMs = 8000, fetcher = fetch }: BffOptions) {
+export function createApp({ apiBaseUrl, apiUrl, apiKey = '', webOrigin, timeoutMs = 8000, fetcher = fetch, auth, verifyToken = tokenVerifier(auth) }: BffOptions) {
   const upstream = createApiClient({ baseUrl: apiBaseUrl ?? apiUrl ?? 'http://localhost:4001', apiKey, timeoutMs, fetcher });
   const app = express();
   app.disable('x-powered-by');
@@ -18,7 +19,7 @@ export function createApp({ apiBaseUrl, apiUrl, apiKey = '', webOrigin, timeoutM
     if (req.header('origin') && req.header('origin') !== webOrigin) throw new GatewayError(403, 'Origin is not allowed', 'FORBIDDEN_ORIGIN');
     next();
   });
-  app.use(cors({ origin: webOrigin, methods: ['GET', 'POST', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'x-session-id'], exposedHeaders: ['X-Total-Count', 'X-Page', 'X-Limit'] }));
+  app.use(cors({ origin: webOrigin, methods: ['GET', 'POST', 'DELETE', 'OPTIONS'], allowedHeaders: ['Content-Type', 'Authorization'], exposedHeaders: ['X-Total-Count', 'X-Page', 'X-Limit'] }));
   app.use(express.json({ limit: '10kb' }));
   app.use(['/bff', '/api'], (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
@@ -30,6 +31,16 @@ export function createApp({ apiBaseUrl, apiUrl, apiKey = '', webOrigin, timeoutM
     }
     catch { res.status(503).json({ status: 'unavailable' }); }
   });
+  app.use(['/bff', '/api'], async (req, _res, next) => {
+    if (/^\/(me|attempts|answers|bookmarks|progress|dashboard|statistics)(\/|$)/.test(req.path)) {
+      const match = /^Bearer ([^\s]+)$/i.exec(req.header('authorization') ?? '');
+      if (!match) throw new GatewayError(401, 'Authentication required', 'UNAUTHORIZED');
+      try { await verifyToken(match[1]!); } catch { throw new GatewayError(401, 'Invalid or expired access token', 'UNAUTHORIZED'); }
+    }
+    next();
+  });
+  app.get('/bff/me', async (req, res) => send(res, await upstream('/api/me', { token: req.header('authorization') })));
+  app.get('/bff/statistics', async (req, res) => { emptyQuery.parse(req.query); send(res, await upstream('/api/statistics', { token: req.header('authorization') })); });
   for (const [resource, schema] of [['subjects', pageQuery], ['topics', topicQuery], ['questions', questionQuery]] as const) {
     app.get(`/bff/${resource}`, async (req, res) => send(res, await upstream(`/api/${resource}`, { query: schema.parse(req.query) }), true));
     app.get(`/bff/${resource}/:id`, async (req, res) => {
@@ -48,41 +59,41 @@ export function createApp({ apiBaseUrl, apiUrl, apiKey = '', webOrigin, timeoutM
     const { id, questionId } = optionParams.parse(req.params);
     send(res, await upstream(`/api/questions/${questionId}/options/${id}`), true);
   });
-  app.get('/bff/attempts', async (req, res) => send(res, await upstream('/api/attempts', { session: sessionId.parse(req.header('x-session-id')), query: attemptQuery.parse(req.query) })));
+  app.get('/bff/attempts', async (req, res) => send(res, await upstream('/api/attempts', { token: req.header('authorization'), query: attemptQuery.parse(req.query) })));
   app.get('/bff/attempts/:id', async (req, res) => {
     emptyQuery.parse(req.query);
     const { id } = idParams.parse(req.params);
-    send(res, await upstream(`/api/attempts/${id}`, { session: sessionId.parse(req.header('x-session-id')) }));
+    send(res, await upstream(`/api/attempts/${id}`, { token: req.header('authorization') }));
   });
   app.get('/bff/attempts/:id/explanation', async (req, res) => {
     emptyQuery.parse(req.query);
     const { id } = idParams.parse(req.params);
-    send(res, await upstream(`/api/attempts/${id}/explanation`, { session: sessionId.parse(req.header('x-session-id')) }));
+    send(res, await upstream(`/api/attempts/${id}/explanation`, { token: req.header('authorization') }));
   });
   for (const path of ['/bff/attempts', '/bff/answers', '/api/answers']) app.post(path, async (req, res) => {
     emptyQuery.parse(req.query);
-    send(res, await upstream('/api/answers', { method: 'POST', session: sessionId.parse(req.header('x-session-id')), body: answerInput.parse(req.body) }));
+    send(res, await upstream('/api/answers', { method: 'POST', token: req.header('authorization'), body: answerInput.parse(req.body) }));
   });
-  app.get('/bff/bookmarks', async (req, res) => send(res, await upstream('/api/bookmarks', { session: sessionId.parse(req.header('x-session-id')), query: pageQuery.parse(req.query) }), true));
+  app.get('/bff/bookmarks', async (req, res) => send(res, await upstream('/api/bookmarks', { token: req.header('authorization'), query: pageQuery.parse(req.query) }), true));
   app.post('/bff/bookmarks', async (req, res) => {
     emptyQuery.parse(req.query);
-    send(res, await upstream('/api/bookmarks', { method: 'POST', session: sessionId.parse(req.header('x-session-id')), body: bookmarkInput.parse(req.body) }), true);
+    send(res, await upstream('/api/bookmarks', { method: 'POST', token: req.header('authorization'), body: bookmarkInput.parse(req.body) }), true);
   });
   app.delete('/bff/bookmarks/:id', async (req, res) => {
     emptyQuery.parse(req.query);
     const { id } = idParams.parse(req.params);
-    send(res, await upstream(`/api/bookmarks/${id}`, { method: 'DELETE', session: sessionId.parse(req.header('x-session-id')) }));
+    send(res, await upstream(`/api/bookmarks/${id}`, { method: 'DELETE', token: req.header('authorization') }));
   });
   for (const path of ['/bff/progress', '/api/progress']) app.get(path, async (req, res) => {
     emptyQuery.parse(req.query);
-    send(res, await upstream('/api/progress', { session: sessionId.parse(req.header('x-session-id')) }));
+    send(res, await upstream('/api/progress', { token: req.header('authorization') }));
   });
   app.get('/api/questions', async (req, res) => send(res, await upstream('/api/questions', { query: questionQuery.parse(req.query) }), true));
   app.get('/bff/dashboard', async (req, res) => {
     emptyQuery.parse(req.query);
-    const session = sessionId.parse(req.header('x-session-id'));
+    const token = req.header('authorization');
     const controller = new AbortController();
-    const options = { session, signal: controller.signal };
+    const options = { token, signal: controller.signal };
     try {
       const [progress, performance, attempts, bookmarks] = await Promise.all([
         upstream('/api/progress', options), upstream('/api/statistics', options),

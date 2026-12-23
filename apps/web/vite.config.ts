@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
     envDir: '../..',
     define: {
       'import.meta.env.VITE_USE_MOCK_DATA': JSON.stringify(webEnv.VITE_USE_MOCK_DATA ?? 'false'),
+      ...Object.fromEntries(['VITE_AUTH0_DOMAIN', 'VITE_AUTH0_CLIENT_ID', 'VITE_AUTH0_AUDIENCE'].map(key => [`import.meta.env.${key}`, JSON.stringify(webEnv[key] ?? '')])),
       'import.meta.env.VITE_BFF_URL': JSON.stringify(webEnv.VITE_BFF_URL ?? ''),
     },
     server: {

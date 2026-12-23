@@ -9,8 +9,8 @@ import React, { type ComponentType } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
-import { createApp as createApi } from '../../apps/api/src/app';
-import { createApp as createBff } from '../../apps/bff/src/app';
+import { createApp as createApi } from '../support/apps';
+import { createBff } from '../support/apps';
 import { createPrismaClient } from '../../apps/api/src/prisma';
 import { PrismaStore } from '../../apps/api/src/store';
 import { questions } from '../../apps/api/src/questions';
@@ -41,6 +41,7 @@ describe('React → BFF → REST API → Prisma → PostgreSQL', () => {
     db = await PGlite.create();
     const sql = await readFile(new URL('../../apps/api/prisma/migrations/20261009000000_initial_schema/migration.sql', import.meta.url), 'utf8');
     await db.exec(sql);
+    await db.exec(await readFile(new URL('../../apps/api/prisma/migrations/20261016010219_add_user_authentication/migration.sql', import.meta.url), 'utf8'));
     socket = new PGLiteSocketServer({ db, host: '127.0.0.1', port: 0 });
     await socket.start();
     const databaseUrl = `postgresql://postgres:postgres@${socket.getServerConn()}/postgres?sslmode=disable`;
@@ -63,6 +64,8 @@ describe('React → BFF → REST API → Prisma → PostgreSQL', () => {
     // No mocked API/fetch: load the real browser client after configuring its BFF origin.
     vi.stubEnv('VITE_BFF_URL', bffOrigin);
     ({ dom } = await import('./dom'));
+    const { setAccessTokenProvider } = await import('../../apps/web/src/api');
+    setAccessTokenProvider(async () => '70000000-0000-4000-8000-000000000001');
     ui = await import('@testing-library/react');
     ({ MemoryRouter } = await import('react-router-dom'));
     localStorage.clear();
@@ -86,7 +89,7 @@ describe('React → BFF → REST API → Prisma → PostgreSQL', () => {
     ui.fireEvent.click(ui.screen.getByRole('radio', { name: new RegExp(wrong.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }));
     ui.fireEvent.click(ui.screen.getByRole('button', { name: /Check answer/ }));
     await ui.screen.findByText(first.explanation);
-    const userId = localStorage.getItem('stepwise-session')!;
+    const userId = '70000000-0000-4000-8000-000000000001';
     const attempts = await prisma.userQuestionAttempt.findMany({ where: { userId } });
     expect(attempts).toHaveLength(1);
     expect(attempts[0]).toMatchObject({ questionId: first.id, selectedAnswer: wrong.id, isCorrect: false });
@@ -121,7 +124,7 @@ describe('React → BFF → REST API → Prisma → PostgreSQL', () => {
     }
     expect((await fetch(`${apiOrigin}/api/questions`)).status).toBe(401);
     const preflight = await fetch(`${bffOrigin}/bff/attempts`, { method: 'OPTIONS', headers: {
-      Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,x-session-id',
+      Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,authorization',
     } });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');

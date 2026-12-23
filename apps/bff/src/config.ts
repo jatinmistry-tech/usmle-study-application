@@ -1,3 +1,4 @@
+import { authConfig } from '@usmle/shared/auth';
 import { z } from 'zod';
 import { normalizeBaseUrl } from './api-client.js';
 export function readConfig(env: NodeJS.ProcessEnv) {
@@ -18,5 +19,5 @@ export function readConfig(env: NodeJS.ProcessEnv) {
   const port = z.coerce.number().int().min(1).max(65535).safeParse(env.PORT ?? env.BFF_PORT ?? 4000);
   const timeout = z.coerce.number().int().min(1).max(30000).safeParse(env.API_TIMEOUT_MS ?? 8000);
   if (!port.success || !timeout.success) throw new Error('Invalid BFF port or API_TIMEOUT_MS configuration');
-  return { apiBaseUrl, apiKey: env.API_KEY ?? '', webOrigin, port: port.data, timeoutMs: timeout.data };
+  return { auth: authConfig(env), apiBaseUrl, apiKey: env.API_KEY ?? '', webOrigin, port: port.data, timeoutMs: timeout.data };
 }

@@ -3,7 +3,6 @@ export const uuid = z.uuid().transform(value => value.toLowerCase());
 export const idParams = z.strictObject({ id: uuid });
 export const optionParams = z.strictObject({ id: uuid, questionId: uuid });
 export const questionParams = z.strictObject({ questionId: uuid });
-export const sessionId = z.uuidv4().transform(value => value.toLowerCase());
 export const emptyQuery = z.strictObject({});
 const positive = (max: number) => z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().max(max));
 export const pageQuery = z.strictObject({ page: positive(10000).default(1), limit: positive(100).default(50) });

@@ -19,7 +19,7 @@ npm run dev
 
 Open <http://localhost:5173>. Alternatively, run `npm run dev:web` from the root. These commands start only Vite. The root `npm run dev` is the existing full-stack launcher, so use the frontend commands above for this mode.
 
-Mock mode provides three fictional subjects/topics/questions, sample dashboard statistics, seeded history, and a saved question. Practice feedback, bookmark edits, history review, and performance updates all work without network requests. A visible “Local demo” notice identifies sample data. Demo grading happens locally; these fictional answer keys are not production question data. Demo changes persist under `stepwise-mock-data-v1` in local storage, separate from the existing BFF session. Remove that key in browser developer tools and reload to reset samples. If storage is unavailable, changes last for the current page lifetime.
+Mock mode provides three fictional subjects/topics/questions, sample dashboard statistics, seeded history, and a saved question. Practice feedback, bookmark edits, history review, and performance updates all work without network requests. A visible “Local demo” notice identifies sample data. Demo grading happens locally; these fictional answer keys are not production question data. Demo changes persist under `stepwise-mock-data-v1` in local storage, separate from authenticated account data. Remove that key in browser developer tools and reload to reset samples. If storage is unavailable, changes last for the current page lifetime.
 
 Only the exact value `true` enables mock mode. Set `VITE_USE_MOCK_DATA=false` (or remove it), restart Vite, and configure `VITE_BFF_URL` to restore the existing BFF integration. Web-local environment values override root frontend values; injected environment variables take precedence. Root server/Neon environment settings are untouched. Keep `.env.local` ignored; deployed builds default to real integration unless mock mode is explicitly enabled.
 
@@ -46,7 +46,7 @@ npx eslint apps/web --max-warnings=0
 | `/attempts` | Paginated attempt history with links to explanations |
 | `/performance` | All-attempt statistics plus latest-answer accuracy and subject/topic breakdowns |
 
-In BFF mode, submit an answer to unlock its explanation. Correctness comes from the API response via the BFF; the browser neither receives answer keys in question lists nor calculates grading. Questions with attempts are immutable on the API, preserving review content. History review fetches the owned attempt's explanation through `/bff/attempts/:id/explanation`, so it works after refreshing or following a direct link. The API rejects other sessions' attempt IDs.
+In BFF mode, submit an answer to unlock its explanation. Correctness comes from the API response via the BFF; the browser neither receives answer keys in question lists nor calculates grading. Questions with attempts are immutable on the API, preserving review content. History review fetches the owned attempt's explanation through `/bff/attempts/:id/explanation`, so it works after refreshing or following a direct link. The API rejects other users’ attempt IDs.
 
 Practice loads up to ten questions per block, supports moving to later blocks, records elapsed seconds, and makes a failed submission retryable. Bookmarks are saved on the server; the control checks prior bookmark state and handles no-content deletion responses. Refreshing restarts the visible practice block without removing recorded history. Collection pages have pagination, and subject search is explicitly limited to the loaded page.
 
@@ -54,7 +54,7 @@ In BFF mode, metrics use real responses, including zero/empty states; there are 
 
 ## Connection and setup
 
-With mock mode disabled, the browser calls **only the BFF** through `VITE_BFF_URL`. It does not call the REST API, use service/admin keys, or access PostgreSQL. The API client prefixes every route with `/bff`, sends the existing anonymous browser session UUID, and applies a twelve-second request deadline. Route loads cancel obsolete requests during navigation.
+With mock mode disabled, the browser calls **only the BFF** through `VITE_BFF_URL`. It does not call the REST API, use service/admin keys, or access PostgreSQL. The API client prefixes every route with `/bff`, sends the Auth0 SDK access token in Authorization, and applies a twelve-second request deadline. Route loads cancel obsolete requests during navigation.
 
 ```dotenv
 # Root .env — blank locally uses Vite's /bff proxy to the BFF.
@@ -63,7 +63,7 @@ VITE_BFF_URL=
 # VITE_BFF_URL=https://usmle-bff.onrender.com
 ```
 
-`VITE_BFF_URL` must be an HTTP(S) origin without credentials, query strings, or a path. Vite embeds it at build time; rebuild after changes. Never put API_KEY, API_ADMIN_KEY, or database connection strings in any VITE variable. The session UUID lives in browser local storage; if storage is disabled it survives only for the current page lifetime. This is anonymous demo identity, not account authentication.
+`VITE_BFF_URL` must be an HTTP(S) origin without credentials, query strings, or a path. Vite embeds it at build time; rebuild after changes. Never put API_KEY, API_ADMIN_KEY, or database connection strings in any VITE variable. The Auth0 SDK keeps tokens in memory. Configure the public Auth0 variables described in [authentication setup](../../docs/authentication.md); never supply a SPA client secret.
 
 For the full-stack BFF mode, from the repository root:
 
