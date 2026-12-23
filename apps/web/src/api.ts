@@ -6,16 +6,12 @@ if (!useMockData && configuredUrl) {
   const url = new URL(configuredUrl);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('VITE_BFF_URL must be a BFF origin without credentials or a path');
 }
-const storageKey = 'stepwise-session';
-let sessionId: string | null = null;
-try { sessionId = localStorage.getItem(storageKey); } catch { /* Storage can be disabled; keep a session in memory. */ }
-if (!sessionId || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
-  sessionId = crypto.randomUUID();
-  try { localStorage.setItem(storageKey, sessionId); } catch { /* Continue without persistent browser storage. */ }
-}
+let accessTokenProvider: (() => Promise<string>) | undefined;
+export function setAccessTokenProvider(provider: (() => Promise<string>) | undefined) { accessTokenProvider = provider; }
+export async function authenticatedProfile(signal?: AbortSignal) { return (await request<{ name: string; email: string; role: string }>('/me', { signal })).data; }
 async function request<T>(path: string, options: RequestInit = {}): Promise<{ data: T; headers: Headers }> {
   const response = await fetch(`${configuredUrl}/bff${path}`, {
-    ...options, headers: { 'Content-Type': 'application/json', 'x-session-id': sessionId! },
+    ...options, headers: { 'Content-Type': 'application/json', ...(accessTokenProvider ? { Authorization: `Bearer ${await accessTokenProvider()}` } : {}) },
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
   });
   if (!response.ok) {

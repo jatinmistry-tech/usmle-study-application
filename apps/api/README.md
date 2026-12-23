@@ -2,7 +2,7 @@
 
 All resource routes use `/api`. The free-plan Render API is a public HTTPS web service protected by service credentials. Send `x-api-key` from a trusted service client. Content mutations also require `x-admin-key`, backed by a distinct `API_ADMIN_KEY`; the BFF never forwards this key. Reads omit question explanations, answer keys, and option `isCorrect` flags, even for administrators. A successful answer submission returns grading feedback; an owned attempt can subsequently reopen it through the explanation-review endpoint.
 
-Learner routes use a UUID v4 `x-session-id` header. They query that session's user record, not a client-supplied user ID. This preserves the anonymous demo identity model: possession of a session UUID identifies a browser session, not an authenticated account. The [BFF](../bff/README.md) now exposes browser read/learner routes under `/bff`. Add real account identity in that trusted BFF before handling personal records. Unknown fields, including client-supplied correctness or user IDs, are rejected.
+Learner routes require an Auth0 access token. The API independently verifies the token and resolves its subject to an active application's User UUID. Client session, user ID, and role headers are ignored. See [Auth0 setup](../../docs/authentication.md). Unknown body fields, including correctness and user IDs, are rejected.
 
 ## Content endpoints
 
@@ -61,12 +61,12 @@ Public question responses include schema fields `topicId`, `questionText`, `diff
 | --- | --- | --- |
 | POST | `/api/answers` | `{ "questionId": "UUID", "optionId": "UUID", "timeTaken": 17 }` |
 | GET | `/api/attempts` | Paginated history; optional `questionId` filter |
-| GET | `/api/attempts/:id` | Own attempt; 404 for another session's record |
-| GET | `/api/attempts/:id/explanation` | Own submitted attempt's answer/explanation for persisted review; 404 for another session |
+| GET | `/api/attempts/:id` | Own attempt; 404 for another user's record |
+| GET | `/api/attempts/:id/explanation` | Own submitted attempt's answer/explanation for persisted review; 404 for another user |
 | GET | `/api/progress` | Latest answer per question: `answered`, `correct`, `accuracy` |
 | GET | `/api/bookmarks` | Paginated own bookmarks with safe question details |
 | POST | `/api/bookmarks` | `{ "questionId": "UUID" }`; 201 new, 200 existing |
-| DELETE | `/api/bookmarks/:id` | Own bookmark; 204 deleted, 404 absent/another session |
+| DELETE | `/api/bookmarks/:id` | Own bookmark; 204 deleted, 404 absent/another user |
 | GET | `/api/statistics` | All-attempt totals and per-subject/per-topic breakdowns |
 
 Answer submission validates option ownership, locks the question against content changes, reads the correct answer from PostgreSQL, and saves the result in one transaction. The request cannot supply `isCorrect`, `userId`, explanation, or an answer key. Invalid selections create no attempts. Repeated submissions create separate history rows. `timeTaken` is an integer from 0 to 2147483647 in seconds and defaults to zero; it is client-reported elapsed time.

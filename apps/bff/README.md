@@ -18,11 +18,11 @@ Run workspace commands from the repository root. The server loads the ignored ro
 
 Production requires `API_BASE_URL`, `API_KEY`, and an HTTPS `WEB_ORIGIN`. Public API origins must use HTTPS. The free-plan Render Blueprint sets `API_BASE_URL` from the API's public `RENDER_EXTERNAL_URL`. For paid private services, the BFF also recognizes an explicitly configured private hostport (for example `private-api-host:10000`) and uses internal HTTP. HTTP is also supported locally. Origins containing credentials, paths, query strings, or fragments are rejected at startup. Old `API_URL`/`API_HOSTPORT` environment variables are replaced by `API_BASE_URL`.
 
-Do not configure `API_ADMIN_KEY` or database credentials on the BFF Render service. Every upstream request uses the configured service key. Browser-provided API/admin keys, Authorization headers, cookies, and arbitrary headers are not forwarded. Content administration stays on the REST API behind its separate admin key.
+Do not configure `API_ADMIN_KEY` or database credentials on the BFF Render service. Every upstream request uses the configured service key. Browser-provided API/admin keys, cookies, and arbitrary identity headers are not forwarded. Verified Authorization bearer tokens are forwarded so the API can validate identity independently. Content administration stays on the REST API behind its separate internal admin key or authenticated database ADMIN role. See [Auth0 setup](../../docs/authentication.md).
 
 ## Endpoints
 
-Learner endpoints require a UUID v4 `x-session-id`. Content reads require no session. IDs and query/body inputs are validated with Zod before making requests. The existing anonymous session model is retained; a session UUID is not account authentication. For personal records, replace it with authenticated identity established by the BFF.
+Learner endpoints require a verified Auth0 API access token in Authorization. Content reads remain public at the BFF. IDs and query/body inputs are validated before forwarding. The API validates identity independently.
 
 | BFF endpoint | REST API call | Behavior |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ Dashboard response:
 }
 ```
 
-Dashboard statistics/progress are all-time; recent lists are limited to five. All four calls use the same session. A failed component fails the dashboard and cancels unfinished calls, rather than presenting incomplete totals. The BFF validates dashboard response shapes before returning them.
+Dashboard statistics/progress are all-time; recent lists are limited to five. All four calls use the same bearer token. A failed component fails the dashboard and cancels unfinished calls, rather than presenting incomplete totals. The BFF validates dashboard response shapes before returning them.
 
 `POST /bff/answers` is an answer-submission alias. The earlier `/api/questions`, `/api/answers`, and `/api/progress` BFF routes remain as compatibility aliases. React now uses `/bff`, and Vite proxies it to the BFF locally.
 
@@ -85,7 +85,7 @@ Routes use fixed upstream paths and validated UUIDs. Arbitrary URLs and content-
 
 Errors use `{ "error": "Message", "code": "CODE" }`; validation errors add field `issues`. Invalid inputs return 400, oversized bodies 413, disallowed browser origins 403, and unsupported routes 404. API 400/404/409/413/422/429 statuses are preserved with generic messages. Network failures, invalid/oversized response bodies, service-auth failures, and API server errors return 502. Expired deadlines return 504. Raw upstream messages, SQL, stack traces, service keys, cookies, and internal response headers are not relayed.
 
-CORS allows only WEB_ORIGIN and the Content-Type/x-session-id request headers. Requests with a different Origin are rejected. CORS is browser policy, not account authentication; clients without Origin can still call this anonymous demo service.
+CORS allows only WEB_ORIGIN and Content-Type/Authorization request headers. Requests with a different Origin are rejected. Private endpoints require a valid bearer token even without Origin.
 
 `GET /health` checks process liveness. `GET /ready` calls the REST API's readiness endpoint and returns 503 if unavailable or invalid. It reports the API's `storage` mode (`postgresql` or `memory`); Render uses this readiness endpoint for its health check. The server binds `0.0.0.0` on Render's PORT and supports SIGTERM/SIGINT with a ten-second shutdown deadline. The root Render Blueprint builds from the workspace root and supplies API_BASE_URL/API_KEY through service environment references. See [Render deployment steps](../../docs/render-deployment.md). No database migration or database environment variables are required on the BFF.
 

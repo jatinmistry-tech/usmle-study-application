@@ -53,7 +53,7 @@ Run health commands in a second terminal after starting the application. They ex
 
 `/health` reports process liveness. API `/ready` tests database access; BFF `/ready` calls API readiness and reports `storage: postgresql` or `storage: memory`. Memory readiness means the limited practice demo is available, not the complete database-backed application. Render checks BFF `/ready` so upstream readiness failures also mark the BFF unavailable.
 
-For a full local verification: configure Neon, run `db:migrate` and `db:seed`, start `npm run dev`, then run `npm run health:db`. In the browser, browse subjects/topics, submit a question, save a bookmark, refresh, and verify history, explanations, and performance. Keep the same browser storage/session during this check.
+For a full local verification: configure Neon, run `db:migrate` and `db:seed`, start `npm run dev`, then run `npm run health:db`. In the browser, browse subjects/topics, submit a question, save a bookmark, refresh, and verify history, explanations, and performance. Stay signed in to the same Auth0 account during this check.
 
 ## Neon and Prisma
 
@@ -113,9 +113,9 @@ The initial Prisma migration creates these seven tables. If the earlier starter'
 
 ## Practice behavior
 
-The browser stores an anonymous session UUID in local storage. The API creates a demo `Users` record with that UUID and a reserved `demo.invalid` email when the browser first submits an answer. This preserves the current anonymous interface; it is not account authentication.
+The browser signs in through Auth0. Both BFF and API independently validate access tokens; the API resolves the verified subject to the existing internal User UUID. See [authentication setup and security decisions](docs/authentication.md).
 
-Every submission creates a new `UserQuestionAttempts` record, including the selected option UUID and elapsed whole seconds. Progress displays the latest answer per question, so retries do not inflate the number of questions answered. Refreshing keeps database progress but restarts the visible block. Clearing browser storage creates a new session. Bookmark routes create, list, and delete bookmarks for the current session. Bookmark creation is idempotent. The React bookmark page supports revisiting and removing saved questions.
+Every submission creates a new `UserQuestionAttempts` record, including the selected option UUID and elapsed whole seconds. Progress displays the latest answer per question, so retries do not inflate the number of questions answered. Refreshing keeps database progress but restarts the visible block. Study data remains associated with the authenticated account. Bookmark routes create, list, and delete bookmarks for the authenticated user. Bookmark creation is idempotent. The React bookmark page supports revisiting and removing saved questions.
 
 ## Validation
 
@@ -170,7 +170,7 @@ Store local secrets only in the ignored root `.env`. Use Render's API service en
 
 ## HTTP contracts
 
-Include a UUID v4 `x-session-id` header for progress and submissions. The BFF attaches the private API key.
+Include an Auth0 API access token in `Authorization: Bearer <token>` for private study routes. The BFF validates it, then forwards the token and private service key; the API independently validates it and resolves the application User UUID.
 
 | Method | Route | Behavior |
 | --- | --- | --- |
@@ -181,16 +181,16 @@ Include a UUID v4 `x-session-id` header for progress and submissions. The BFF at
 | GET/POST/PUT/PATCH/DELETE | `/api/questions`, `/api/questions/:id` | Question CRUD; responses omit answers |
 | GET/POST/PUT | `/api/questions/:questionId/options` | Read, add, or replace options |
 | GET/PATCH/DELETE | `/api/questions/:questionId/options/:id` | Individual option operations |
-| GET | `/api/attempts`, `/api/attempts/:id` | Current session attempt history |
-| GET/POST/DELETE | `/api/bookmarks`, `/api/bookmarks/:id` | Current session bookmarks |
-| GET | `/api/statistics` | Current session totals, accuracy, timing, and subject/topic breakdown |
+| GET | `/api/attempts`, `/api/attempts/:id` | Authenticated user attempt history |
+| GET/POST/DELETE | `/api/bookmarks`, `/api/bookmarks/:id` | Authenticated user bookmarks |
+| GET | `/api/statistics` | Authenticated user totals, accuracy, timing, and subject/topic breakdown |
 | GET | `/api/questions` | Question fields and option UUIDs; no answer keys |
 | POST | `/api/answers` | `{ "questionId": "QUESTION_UUID", "optionId": "OPTION_UUID", "timeTaken": 17 }`; grades and records an attempt |
-| GET | `/api/progress` | Answered, correct, and accuracy for the session's latest answers |
+| GET | `/api/progress` | Answered, correct, and accuracy for the authenticated user’s latest answers |
 
 `timeTaken` defaults to zero for older clients. Database readiness is checked at startup and by `/ready`; `/health` checks process liveness. Content mutations require `x-admin-key` in addition to the service key. All request bodies, resource IDs, and REST query parameters are validated with Zod. Production requires distinct service/admin keys. The BFF exposes read-only subjects/topics/questions, answer submissions, own attempts/bookmarks, and dashboard composition under `/bff`; content administration remains on the REST API behind its separate admin key. Its default eight-second upstream deadline includes body reading, and service credentials stay server-side. See [BFF endpoints and configuration](apps/bff/README.md).
 
-This remains an anonymous demo without account authentication, user record authorization, or rate limiting. Replace the session-to-user bridge with authenticated user identity before exposing personal records. USMLE and NBME are not affiliated with this project.
+Auth0 protects private records with database user ownership and roles. See [Auth0 configuration, migration commands and remaining limits](docs/authentication.md). Rate limiting is not included in this foundation. USMLE and NBME are not affiliated with this project.
 
 Browser endpoints are documented in [apps/bff/README.md](apps/bff/README.md). Set `API_BASE_URL` when configuring the BFF; it replaces the earlier `API_URL`/`API_HOSTPORT` settings. The free-plan Render Blueprint uses public HTTPS service URLs; private hostport references remain supported for paid-service configurations.
 

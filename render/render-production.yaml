@@ -13,6 +13,10 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24
+      - key: AUTH0_ISSUER_BASE_URL
+        sync: false
+      - key: AUTH0_AUDIENCE
+        sync: false
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
@@ -35,6 +39,10 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24
+      - key: AUTH0_ISSUER_BASE_URL
+        sync: false
+      - key: AUTH0_AUDIENCE
+        sync: false
       - key: NODE_ENV
         value: production
       - key: WEB_ORIGIN
@@ -69,6 +77,12 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24
+      - key: VITE_AUTH0_DOMAIN
+        sync: false
+      - key: VITE_AUTH0_CLIENT_ID
+        sync: false
+      - key: VITE_AUTH0_AUDIENCE
+        sync: false
       - key: VITE_USE_MOCK_DATA
         value: "false"
       - key: VITE_BFF_URL

@@ -3,13 +3,13 @@ import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-import { createApp } from '../src/app.js';
+import { createApp } from '../../../tests/support/apps.js';
 import { MemoryStore } from '../src/store.js';
 import { questions } from '../src/questions.js';
 const first = questions[0]!;
 const correctId = first.correctOptionId;
 const wrongId = first.options.find(option => option.id !== correctId)!.id;
-import { createApp as createBff } from '../../bff/src/app.js';
+import { createBff } from '../../../tests/support/apps.js';
 
 describe('practice API', () => {
   it('does not expose answers before submission and requires the service key', async () => {
@@ -26,22 +26,22 @@ describe('practice API', () => {
     const app = createApp(new MemoryStore());
     const session = randomUUID();
     const submit = (optionId: string) => request(app).post('/api/answers')
-      .set('x-session-id', session).send({ questionId: first.id, optionId });
+      .set('Authorization', 'Bearer ' + session).send({ questionId: first.id, optionId });
     expect((await submit(wrongId).expect(200)).body.correct).toBe(false);
     expect((await submit(correctId).expect(200)).body.correct).toBe(true);
-    const progress = await request(app).get('/api/progress').set('x-session-id', session).expect(200);
+    const progress = await request(app).get('/api/progress').set('Authorization', 'Bearer ' + session).expect(200);
     expect(progress.body).toEqual({ answered: 1, correct: 1, accuracy: 100 });
-    const other = await request(app).get('/api/progress').set('x-session-id', randomUUID()).expect(200);
+    const other = await request(app).get('/api/progress').set('Authorization', 'Bearer ' + randomUUID()).expect(200);
     expect(other.body.answered).toBe(0);
   });
   it('rejects invalid sessions, questions, options, timing, and JSON', async () => {
     const app = createApp(new MemoryStore());
     const session = randomUUID();
-    await request(app).post('/api/answers').send({}).expect(400);
-    await request(app).post('/api/answers').set('x-session-id', session).send({ questionId: randomUUID(), optionId: correctId }).expect(404);
-    await request(app).post('/api/answers').set('x-session-id', session).send({ questionId: first.id, optionId: randomUUID() }).expect(400);
+    await request(app).post('/api/answers').send({}).expect(401);
+    await request(app).post('/api/answers').set('Authorization', 'Bearer ' + session).send({ questionId: randomUUID(), optionId: correctId }).expect(404);
+    await request(app).post('/api/answers').set('Authorization', 'Bearer ' + session).send({ questionId: first.id, optionId: randomUUID() }).expect(400);
     for (const timeTaken of [-1, 1.5, '12', 2147483648]) {
-      await request(app).post('/api/answers').set('x-session-id', session)
+      await request(app).post('/api/answers').set('Authorization', 'Bearer ' + session)
         .send({ questionId: first.id, optionId: correctId, timeTaken }).expect(400);
     }
     await request(app).post('/api/answers').set('Content-Type', 'application/json').send('{').expect(400);
@@ -53,10 +53,10 @@ describe('BFF', () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ answered: 0, correct: 0, accuracy: 0 })));
     const app = createBff({ apiUrl: 'http://internal-api/', apiKey: 'secret', webOrigin: 'https://web.example', fetcher });
     const session = randomUUID();
-    const response = await request(app).get('/api/progress').set('Origin', 'https://web.example').set('x-session-id', session).expect(200);
+    const response = await request(app).get('/api/progress').set('Origin', 'https://web.example').set('Authorization', 'Bearer ' + session).expect(200);
     expect(response.headers['access-control-allow-origin']).toBe('https://web.example');
     expect(fetcher).toHaveBeenCalledWith('http://internal-api/api/progress', expect.objectContaining({
-      headers: expect.objectContaining({ 'x-session-id': session, 'x-api-key': 'secret' }),
+      headers: expect.objectContaining({ Authorization: 'Bearer ' + session, 'x-api-key': 'secret' }),
       signal: expect.any(AbortSignal),
     }));
   });
@@ -80,11 +80,11 @@ describe('web gateway to API integration', () => {
       const bff = createBff({ apiUrl: `http://127.0.0.1:${port}`, apiKey: 'integration-key', webOrigin: 'http://localhost:5173' });
       const session = randomUUID();
       await request(bff).get('/api/questions').expect(200);
-      const answer = await request(bff).post('/api/answers').set('x-session-id', session)
+      const answer = await request(bff).post('/api/answers').set('Authorization', 'Bearer ' + session)
         .send({ questionId: first.id, optionId: correctId }).expect(200);
       expect(answer.body.correct).toBe(true);
       expect(answer.body.explanation).toBeTruthy();
-      const progress = await request(bff).get('/api/progress').set('x-session-id', session).expect(200);
+      const progress = await request(bff).get('/api/progress').set('Authorization', 'Bearer ' + session).expect(200);
       expect(progress.body).toEqual({ answered: 1, correct: 1, accuracy: 100 });
     } finally {
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

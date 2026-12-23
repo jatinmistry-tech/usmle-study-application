@@ -1,7 +1,6 @@
 import { z } from 'zod';
 export const uuid = z.uuid().transform(value => value.toLowerCase());
 export const idParams = z.strictObject({ id: uuid });
-export const sessionSchema = z.uuidv4().transform(value => value.toLowerCase());
 const name = (max: number) => z.string().trim().min(1).max(max);
 export const subjectInput = z.strictObject({ name: name(100) });
 export const topicInput = z.strictObject({ subjectId: uuid, name: name(200) });

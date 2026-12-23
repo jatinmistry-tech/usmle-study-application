@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-import { createApp } from '../src/app.js';
+import { createBff as createApp } from '../../../tests/support/apps.js';
 import { readConfig } from '../src/config.js';
 const id = randomUUID();
 const session = randomUUID();
@@ -43,10 +43,10 @@ describe('BFF resource forwarding', () => {
     await request(app).get('/bff/questions?limit=101').expect(400);
     await request(app).get('/bff/topics?subjectId=invalid').expect(400);
     await request(app).get('/bff/questions?redirect=https://evil.example').expect(400);
-    await request(app).get('/bff/attempts').expect(400);
-    await request(app).get('/bff/attempts').set('x-session-id', 'invalid').expect(400);
-    await request(app).post('/bff/attempts').set('x-session-id', session).send({ questionId: id, optionId: id, isCorrect: true }).expect(400);
-    await request(app).post('/bff/bookmarks').set('x-session-id', session).send({ questionId: id, userId: id }).expect(400);
+    await request(app).get('/bff/attempts').expect(401);
+    await request(app).get('/bff/attempts').set('Authorization', 'Bearer ' + 'invalid').expect(401);
+    await request(app).post('/bff/attempts').set('Authorization', 'Bearer ' + session).send({ questionId: id, optionId: id, isCorrect: true }).expect(400);
+    await request(app).post('/bff/bookmarks').set('Authorization', 'Bearer ' + session).send({ questionId: id, userId: id }).expect(400);
     await request(app).post('/bff/subjects').send({ name: 'Admin write' }).expect(404);
     await request(app).get('/bff/admin').expect(404);
     expect(fetcher).not.toHaveBeenCalled();
@@ -54,15 +54,15 @@ describe('BFF resource forwarding', () => {
   it('supports attempts, bookmark writes, and 204 deletes', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, options) => options?.method === 'DELETE' ? new Response(null, { status: 204 }) : json({ correct: true, explanation: 'Available after submission' }));
     const { app } = setup(fetcher);
-    const response = await request(app).post('/bff/attempts').set('x-session-id', session).send({ questionId: id, optionId: id, timeTaken: 9 }).expect(200);
+    const response = await request(app).post('/bff/attempts').set('Authorization', 'Bearer ' + session).send({ questionId: id, optionId: id, timeTaken: 9 }).expect(200);
     expect(response.body.correct).toBe(true); expect(response.body.explanation).toBeTruthy();
     expect(fetcher.mock.calls[0]?.[0]).toBe('http://internal-api/api/answers');
-    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ 'x-session-id': session }), body: JSON.stringify({ questionId: id, optionId: id, timeTaken: 9 }) });
-    await request(app).get('/bff/attempts').set('x-session-id', session).expect(200);
-    await request(app).get(`/bff/attempts/${id}`).set('x-session-id', session).expect(200);
-    await request(app).get('/bff/bookmarks').set('x-session-id', session).expect(200);
-    await request(app).post('/bff/bookmarks').set('x-session-id', session).send({ questionId: id }).expect(200);
-    const removed = await request(app).delete(`/bff/bookmarks/${id}`).set('x-session-id', session).expect(204);
+    expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', headers: expect.objectContaining({ Authorization: 'Bearer ' + session }), body: JSON.stringify({ questionId: id, optionId: id, timeTaken: 9 }) });
+    await request(app).get('/bff/attempts').set('Authorization', 'Bearer ' + session).expect(200);
+    await request(app).get(`/bff/attempts/${id}`).set('Authorization', 'Bearer ' + session).expect(200);
+    await request(app).get('/bff/bookmarks').set('Authorization', 'Bearer ' + session).expect(200);
+    await request(app).post('/bff/bookmarks').set('Authorization', 'Bearer ' + session).send({ questionId: id }).expect(200);
+    const removed = await request(app).delete(`/bff/bookmarks/${id}`).set('Authorization', 'Bearer ' + session).expect(204);
     expect(removed.text).toBe('');
   });
   it('aggregates dashboard calls for one session and hides bookmark answers', async () => {
@@ -74,13 +74,13 @@ describe('BFF resource forwarding', () => {
       return json({ data: [{ question: { explanation: 'SECRET', options: [{ isCorrect: true }] } }], pagination: { total: 12 } });
     });
     const { app } = setup(fetcher);
-    const response = await request(app).get('/bff/dashboard').set('x-session-id', session).expect(200);
+    const response = await request(app).get('/bff/dashboard').set('Authorization', 'Bearer ' + session).expect(200);
     expect(response.body.bookmarkCount).toBe(12);
     expect(response.body.recentAttempts[0].isCorrect).toBe(true);
     expect(response.body.performance.accuracy).toBe(100);
     expect(JSON.stringify(response.body.bookmarks)).not.toContain('SECRET');
     expect(fetcher).toHaveBeenCalledTimes(4);
-    for (const [, options] of fetcher.mock.calls) expect(options?.headers).toMatchObject({ 'x-session-id': session });
+    for (const [, options] of fetcher.mock.calls) expect(options?.headers).toMatchObject({ Authorization: 'Bearer ' + session });
   });
 });
 
@@ -92,7 +92,7 @@ describe('BFF failures and deadlines', () => {
     }
     await request(setup(vi.fn<typeof fetch>().mockResolvedValue(json({ status: 'ok' }))).app).get('/ready').expect(503);
   });
-  it.each([[400, 400], [401, 502], [403, 502], [404, 404], [409, 409], [429, 429], [500, 502], [503, 502]])('sanitizes upstream %i as %i', async (status, expected) => {
+  it.each([[400, 400], [401, 401], [403, 403], [404, 404], [409, 409], [429, 429], [500, 502], [503, 502]])('sanitizes upstream %i as %i', async (status, expected) => {
     const { app } = setup(vi.fn<typeof fetch>().mockResolvedValue(json({ error: 'SECRET SQL and credentials' }, status)));
     const response = await request(app).get('/bff/subjects').expect(expected);
     expect(JSON.stringify(response.body)).not.toContain('SECRET');
@@ -126,7 +126,7 @@ describe('BFF configuration', () => {
     expect(() => readConfig({ NODE_ENV: 'production' })).toThrow();
     expect(() => readConfig({ API_BASE_URL: 'https://user:SECRET@api.example' })).toThrow('without credentials');
     expect(() => readConfig({ NODE_ENV: 'production', API_BASE_URL: 'http://api.example', API_KEY: 'secret', WEB_ORIGIN: 'https://web.example' })).toThrow('HTTPS');
-    expect(readConfig({ NODE_ENV: 'production', API_BASE_URL: 'private-render-api:10000', API_KEY: 'secret', WEB_ORIGIN: 'https://web.example' }).apiBaseUrl).toBe('http://private-render-api:10000');
+    expect(readConfig({ NODE_ENV: 'production', AUTH0_ISSUER_BASE_URL: 'https://test.auth0.com/', AUTH0_AUDIENCE: 'test-api', API_BASE_URL: 'private-render-api:10000', API_KEY: 'secret', WEB_ORIGIN: 'https://web.example' }).apiBaseUrl).toBe('http://private-render-api:10000');
     expect(readConfig({ API_BASE_URL: 'https://api.example', API_TIMEOUT_MS: '3000' }).timeoutMs).toBe(3000);
     expect(() => readConfig({ API_TIMEOUT_MS: '0' })).toThrow();
   });

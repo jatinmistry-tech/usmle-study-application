@@ -14,9 +14,6 @@ export async function editableQuestion(tx: Prisma.TransactionClient, id: string)
     throw new HttpError(409, 'Questions with recorded attempts cannot be changed; create a new question');
   }
 }
-export async function ensureSessionUser(tx: Prisma.TransactionClient, id: string): Promise<void> {
-  await tx.user.upsert({ where: { id }, create: { id, name: 'Demo learner', email: `guest-${id}@demo.invalid` }, update: {} });
-}
 export async function submitAnswer(prisma: PrismaClient, userId: string, input: AnswerInput): Promise<AnswerResult & { attemptId: string }> {
   return prisma.$transaction(async tx => {
     // Content mutations acquire the same parent lock, so grading observes one consistent answer key.
@@ -27,7 +24,6 @@ export async function submitAnswer(prisma: PrismaClient, userId: string, input: 
     const correctOptions = question.options.filter(option => option.isCorrect);
     if (correctOptions.length !== 1) throw new HttpError(409, 'Question must have exactly one correct option');
     const correctOption = correctOptions[0]!;
-    await ensureSessionUser(tx, userId);
     const attempt = await tx.userQuestionAttempt.create({ data: {
       userId, questionId: question.id, selectedAnswer: selected.id, isCorrect: selected.isCorrect, timeTaken: input.timeTaken,
     } });
